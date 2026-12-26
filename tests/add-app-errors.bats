@@ -136,3 +136,56 @@ teardown() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"--db given more than once"* ]]
 }
+
+# _bare_project — a scaffold root with one compose service and nothing else:
+# enough for the checks that run before any generator.
+_bare_project() {
+  mkdir -p "$PROJECT"
+  git -C "$PROJECT" init --initial-branch=main --quiet
+  printf 'monorepo_root = true\n' >"${PROJECT}/mise.toml"
+  printf 'services:\n  api:\n    image: example\n' >"${PROJECT}/compose.yaml"
+}
+
+@test "add refuses a directory name compose, an image or an environment variable cannot carry" {
+  _bare_project
+  cd "$PROJECT"
+
+  local rel
+  for rel in apps/2fa apps/Admin ../outside /tmp/outside 'apps/a;b' 'apps/a b'; do
+    run scaffold add "$rel" --adapter nestjs
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"an app directory must"* ]] || {
+      echo "${rel}: ${output}"
+      false
+    }
+  done
+}
+
+@test "add refuses a directory name that would overwrite a compose service" {
+  _bare_project
+  cd "$PROJECT"
+
+  run scaffold add apps/database --adapter nestjs
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"keeps for itself"* ]]
+
+  run scaffold add services/api --adapter nestjs
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"already has a service named api"* ]]
+  [ "$(yq -r '.services.api.image' compose.yaml)" = example ]
+}
+
+@test "new names a mistyped adapter before any generator runs" {
+  run scaffold new "${BATS_TEST_TMPDIR}/p" --web nextjs --api nestjss
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown adapter: nestjss"* ]]
+  [[ "$output" != *"removed incomplete project"* ]]
+  [ ! -e "${BATS_TEST_TMPDIR}/p" ]
+}
+
+@test "new names a role mismatch before any generator runs" {
+  run scaffold new "${BATS_TEST_TMPDIR}/p" --web nextjs --api vite-react
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has role web, not api"* ]]
+  [ ! -e "${BATS_TEST_TMPDIR}/p" ]
+}

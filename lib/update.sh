@@ -10,7 +10,14 @@ SCAFFOLD_UPDATE_FROM=""
 
 # Rendered into mise.toml and rewritten further, so no patch against the
 # template describes the result.
-COMMON_PATCH_EXCLUDES=(':(exclude)common/mise.root.toml')
+COMMON_PATCH_EXCLUDES=(':(exclude)common/mise.root.toml' ':(exclude)common/packages-types/')
+
+# Where `new` moves common/packages-types in a TypeScript workspace.
+SHARED_TYPES_ROOT="packages/types"
+
+# Changed in the toolbox but generated or merged, not copied, so no patch
+# against them fits a project.
+UPDATE_UNCOVERED_PATHS=(services/ common/mise.root.toml)
 
 manifest_version() {
   local -r file="${1}/${SCAFFOLD_MANIFEST}"
@@ -28,6 +35,25 @@ manifest_apps() {
 
   yq -p toml -oy -r '.apps // {} | to_entries | .[] | [.key, .value] | @tsv' \
     "${project}/${SCAFFOLD_MANIFEST}" 2>/dev/null || true
+}
+
+# The image path, every application path and every adapter name end up inside
+# sed programs, where GNU sed's `e` flag runs a shell. A project is someone
+# else's repository, so its files are input, not configuration.
+assert_manifest_is_safe() {
+  local -r project="$1"
+  local image rel adapter
+
+  image="$(project_image_base "$project")"
+  [[ "$image" =~ ^[A-Za-z0-9._/-]+$ ]] ||
+    die "not a usable image path in ${project}/mise.toml: ${image}"
+
+  while IFS=$'\t' read -r rel adapter; do
+    [[ -n "$rel" ]] || continue
+    [[ "$rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$rel" != /* ]] && [[ "$rel" != *..* ]] &&
+      [[ "$adapter" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+      die "not a usable entry in ${project}/${SCAFFOLD_MANIFEST}: \"${rel}\" = \"${adapter}\""
+  done < <(manifest_apps "$project")
 }
 
 # Read back out of the project, not recomputed from `gh` or the directory name,
@@ -67,6 +93,7 @@ substitute_placeholders() {
 
   local -a rules=(
     -e "s|you/|${owner}/|g"
+    -e "s|@you\b|@${owner}|g"
     -e "s|@PROJECT_NAME@|${name}|g"
     -e "s|@PROJECT_TITLE@|${name^}|g"
   )
@@ -84,6 +111,12 @@ common_patch() {
   git -C "$SCAFFOLD_ROOT" diff --binary "${SCAFFOLD_UPDATE_FROM}..HEAD" -- \
     common/ "${COMMON_PATCH_EXCLUDES[@]}" |
     rewrite_patch_paths 'common/' '' |
+    substitute_placeholders "$project"
+
+  [[ -d "${project}/${SHARED_TYPES_ROOT}" ]] || return 0
+  git -C "$SCAFFOLD_ROOT" diff --binary "${SCAFFOLD_UPDATE_FROM}..HEAD" -- \
+    common/packages-types/ |
+    rewrite_patch_paths 'common/packages-types/' "${SHARED_TYPES_ROOT}/" |
     substitute_placeholders "$project"
 }
 
@@ -132,6 +165,40 @@ update_patch() {
       }
     adapter_patch "$project" "$rel" "$adapter"
   done < <(manifest_apps "$project")
+}
+
+# A file the project deleted or moved since generation: `git apply --reject`
+# fails on it without writing a .rej, so the change would vanish unreported.
+patch_paths_missing_from() {
+  local -r project="$1" patch="$2"
+  local created path
+
+  created="$(git -C "$project" apply --summary "$patch" | sed -n 's/^ create mode [0-9]* //p')"
+
+  while IFS=$'\t' read -r _ _ path; do
+    [[ -e "${project}/${path}" ]] && continue
+    grep -qxF -- "$path" <<<"$created" && continue
+    printf '%s\n' "$path"
+  done < <(git -C "$project" apply --numstat "$patch")
+}
+
+report_uncovered_changes() {
+  local -r project="$1"
+  local adapter internal
+  local -a paths=("${UPDATE_UNCOVERED_PATHS[@]}") changed=()
+
+  while IFS=$'\t' read -r _ adapter; do
+    for internal in "${ADAPTER_INTERNAL_FILES[@]}"; do
+      paths+=("adapters/${adapter}/${internal}")
+    done
+  done < <(manifest_apps "$project")
+
+  mapfile -t changed < <(git -C "$SCAFFOLD_ROOT" diff --name-only \
+    "${SCAFFOLD_UPDATE_FROM}..HEAD" -- "${paths[@]}")
+  ((${#changed[@]} > 0)) || return 0
+
+  warn "$(printf '%s\n' "${#changed[@]} toolbox file(s) changed that update does not carry:" "${changed[@]/#/  }" \
+    "they are generated or merged into a project, not copied — compare by hand if they matter here")"
 }
 
 # The CI matrix and build targets are computed, so the patch brings their

@@ -14,8 +14,34 @@ repo_slug() {
   printf '%s' "${image#ghcr.io/}"
 }
 
+# Only a 404 means absent: an expired token or a dropped connection read as
+# "absent" would send the caller down the create path.
 gh_repo_exists() {
-  gh repo view "$1" --json name >/dev/null 2>&1
+  local -r slug="$1"
+  local response
+
+  response="$(gh api "repos/${slug}" --silent 2>&1)" && return 0
+  [[ "$response" == *"HTTP 404"* ]] && return 1
+  die "could not ask GitHub whether ${slug} exists: ${response}"
+}
+
+# The settings, the ruleset and the release key all land on ${slug}: an
+# unrelated repository that merely shares the name must not receive them.
+assert_repo_is_this_project() {
+  local -r project="$1" slug="$2"
+  local origin origin_slug
+
+  origin="$(git -C "$project" remote get-url origin 2>/dev/null)" ||
+    die "$(printf '%s\n' \
+      "${slug} exists on GitHub, but ${project} has no origin, so nothing says it is this project's." \
+      "If it is (a first run created it and the push failed), connect and push, then run this again:" \
+      "  git -C ${project} remote add origin https://github.com/${slug}.git" \
+      "  git -C ${project} push -u origin main")"
+
+  origin_slug="${origin%.git}"
+  origin_slug="${origin_slug#*github.com[:/]}"
+  [[ "${origin_slug,,}" == "${slug,,}" ]] ||
+    die "${project} pushes to ${origin}, not ${slug} — refusing to change settings on a repository this project does not use"
 }
 
 create_repo() {
@@ -23,7 +49,7 @@ create_repo() {
 
   gh repo create "$slug" "--${visibility}" --source "$project" \
     --remote origin --push >/dev/null ||
-    die "could not finish creating ${slug} — it may exist on GitHub already, with no remote or no branch pushed. Check it, then run this again: everything here is idempotent."
+    die "could not finish creating ${slug} — it may exist on GitHub already, with no remote or no branch pushed. Check it, then run this again: it says what is left to do."
 }
 
 # Without this, Release Please fails far from the cause: "GitHub Actions is not

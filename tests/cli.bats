@@ -271,3 +271,43 @@ setup() {
       false
     }
 }
+
+@test "help is answered without a toolchain, as a command and under any command" {
+  local arguments
+  for arguments in "--help" "-h" "help" "new --help" "add apps/api -h" "update --help" "publish --help"; do
+    # shellcheck disable=SC2086 # the words are the arguments
+    run env PATH=/usr/bin:/bin "${SCAFFOLD_ROOT}/scaffold" $arguments
+    assert_ok
+    [[ "$output" == *"Usage:"* ]] || {
+      echo "scaffold ${arguments}: ${output}"
+      false
+    }
+  done
+}
+
+@test "every argument mistake is named" {
+  local -a cases=(
+    "new|new requires a project name"
+    "new demo --web|--web requires an adapter name"
+    "new demo --db|--db requires a service name"
+    "new demo --cache redis --cache redis|--cache given more than once"
+    "new demo --frobnicate|unknown option: --frobnicate"
+    "add apps/api|add requires a directory and an adapter"
+    "update a b|update takes at most one directory"
+    "update --frobnicate|unknown option: --frobnicate"
+    "update ${BATS_TEST_TMPDIR}/absent|no such directory"
+    "publish --frobnicate|unknown option: --frobnicate"
+  )
+
+  local entry
+  cd "$BATS_TEST_TMPDIR"
+  for entry in "${cases[@]}"; do
+    # shellcheck disable=SC2086 # the words are the arguments
+    run scaffold ${entry%%|*}
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"${entry#*|}"* ]] || {
+      echo "scaffold ${entry%%|*}: ${output}"
+      false
+    }
+  done
+}

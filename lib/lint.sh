@@ -138,7 +138,8 @@ lint_read_only_tasks() {
   local task body flag status=0
 
   for task in "${READ_ONLY_TASKS[@]}"; do
-    body="$(task_body "$file" "$task")"
+    # A flag that ends a quoted command is followed by `"`, not a space.
+    body="$(task_body "$file" "$task" | tr "\"',[]" '     ')"
     for flag in "${WRITING_FLAGS[@]}"; do
       case " $body " in
         *" ${flag} "* | *" ${flag}="*)
