@@ -68,7 +68,10 @@ scaffold publish --dry-run                                     # "would leave â€
 | `check out main first` | `git checkout main`; `gh repo create --push` makes the current branch the default |
 | `has uncommitted changes` | Commit, then run again |
 | `already pushes to <url>, but it names <owner>/<project>` | Point `[vars] image`, `compose.yaml`, `install.sh` and the build workflows at the existing repository, or `git remote remove origin` |
-| `could not finish creating` | The repository may exist half-made. Check it on GitHub, then run again |
+| `could not finish creating` | The repository may exist half-made. Check it on GitHub, then run again: it prints what is left to do |
+| `exists on GitHub, but <project> has no origin` | Either a first run created it and the push failed, or an unrelated repository has the name. If it is this project's, run the two `git` commands the message prints, then run again |
+| `pushes to <url>, not <owner>/<project>` | The project uses another repository. Nothing was changed on `<owner>/<project>` |
+| `could not ask GitHub whether <owner>/<project> exists` | A network or token problem, shown after the colon. Fix it, then run again |
 | Warning `main is unprotected` | A free account's private repository cannot use rulesets. Make it public or upgrade, then run again |
 | Warning `no secret scanning` | A private repository needs Advanced Security. The CI gitleaks scan still runs |
 | Warning `no RELEASE_APP_ID/RELEASE_APP_PRIVATE_KEY` | Checks on the release pull request sit at `Action required`, then expire red, and `gh run view` reports `This run likely failed because of a workflow file issue`. There is no workflow file issue. Merging it still releases. To fix, export both and run again |

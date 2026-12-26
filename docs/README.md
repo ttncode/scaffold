@@ -79,7 +79,7 @@ Measured on `scaffold new demo --api nestjs --web nextjs --db postgres`: 101 tra
 | Term | Meaning | Where |
 | --- | --- | --- |
 | adapter | A framework's generator command plus the files overlaid on its output | `adapters/nestjs` |
-| family | `ADAPTER_FAMILY`: which service driver an adapter uses (`laravel`, `nest`, `next`, `flask`) | `adapters/nestjs/adapter.env` |
+| family | `ADAPTER_FAMILY`: which service driver an adapter uses (`laravel`, `nest`, `next`, `vite`, `flask`) | `adapters/nestjs/adapter.env` |
 | tier | `ADAPTER_TIER`: A, B or C, how often CI verifies the adapter | [ADR-0012](decisions/0012-tiered-adapter-support.md) |
 | service | A database or cache: `SERVICE_KIND`, a pinned image, compose fragments | `services/postgres` |
 | driver | Per-family script that wires a service into an app's code, Dockerfile and compose entry | `services/postgres/drivers` |

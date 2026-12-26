@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Print the tier-a and tier-b adapter matrices for CI (ADR-0012). Tier a runs on
-# every event; tier b on a pull request only when its own directory changed,
-# otherwise on the weekly schedule or a manual dispatch. Tiers come from
+# every event; tier b on a pull request only when its own directory, its smoke
+# suite or its family's service drivers changed, otherwise on the weekly schedule or a manual dispatch. Tiers come from
 # `scaffold list --adapters`, not a second list in the workflow, so they cannot drift.
 #
 # Usage:   ./scripts/adapter-matrix.sh <event-name> <schedule-cron> [base-sha] [head-sha]
@@ -49,12 +49,16 @@ assert_known_tiers() {
 
 changed_tier_b_adapters() {
   local -r base="$1" head="$2"
-  local changed name
+  local changed name family
   changed="$(git -C "$ROOT" diff --name-only "$base" "$head")"
 
   adapters_at_tier B | while IFS= read -r name; do
+    family="$(sed -n 's/^ADAPTER_FAMILY="\(.*\)"$/\1/p' "${ROOT}/adapters/${name}/adapter.env")"
     case "$changed" in
-      *"adapters/${name}/"*) printf '%s\n' "$name" ;;
+      *"adapters/${name}/"* | *"tests/new-${name}.bats"* | \
+        *"/drivers/${family:-none}.sh"* | *"services/shared/${family:-none}.sh"*)
+        printf '%s\n' "$name"
+        ;;
     esac
   done | to_json_array
 }

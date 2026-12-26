@@ -2,6 +2,8 @@ node_modules/
 dist/
 build/
 coverage/
+__pycache__/
+*.pyc
 
 # .env*: an interrupted install.sh leaves .env.XXXXXX holding the database password.
 .env*

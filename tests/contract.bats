@@ -321,3 +321,13 @@ setup() {
     false
   }
 }
+
+@test "the read-only check sees a writing flag that ends a quoted command" {
+  local file="${BATS_TEST_TMPDIR}/mise.toml"
+  printf '[tasks.lint]\nrun = "eslint . --fix"\n\n[tasks.check]\nrun = ["tsc --noEmit", "prettier --write"]\n' >"$file"
+
+  run lint_read_only_tasks sample "$file"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sample: lint writes (--fix)"* ]]
+  [[ "$output" == *"sample: check writes (--write)"* ]]
+}

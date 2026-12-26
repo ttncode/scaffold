@@ -28,9 +28,12 @@ printf '%s\n' "$*" >> "$GH_LOG"
 
 case "$1 $2" in
   "auth status") exit 0 ;;
-  "repo view")
-    [ "${GH_SCENARIO}" = absent ] && exit 1
-    printf '{"name":"demo"}\n'; exit 0 ;;
+  "api repos/acme/demo")
+    case "${GH_SCENARIO}" in
+      absent) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+      unreachable) echo 'error connecting to api.github.com' >&2; exit 1 ;;
+    esac
+    exit 0 ;;
   "repo create") exit 0 ;;
   "secret set")
     [[ "$*" == *--body* ]] || cat >>"${GH_LOG}.stdin"
@@ -70,6 +73,12 @@ _project() {
   git -C "$PROJECT" init -q -b "${1:-main}"
   git -C "$PROJECT" add -A
   git -C "$PROJECT" -c user.email=t@scaffold.invalid -c user.name=t commit -q -m one
+}
+
+# A project whose origin is the repository it names: one already published.
+_published_project() {
+  _project
+  git -C "$PROJECT" remote add origin https://github.com/acme/demo.git
 }
 
 @test "publish refuses a directory that is not a scaffold project" {
@@ -159,7 +168,7 @@ _project() {
 
 @test "publish on a repository that exists changes no code, only settings" {
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=exists run scaffold publish "$PROJECT"
   assert_ok
@@ -189,7 +198,7 @@ _project() {
   # The control that blocks a secret at push time, before it lands. Free on a
   # public repository; the CI scan covers the private case.
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=exists run scaffold publish "$PROJECT"
   assert_ok
@@ -205,7 +214,7 @@ _project() {
 
 @test "a plan without Advanced Security is a warning, not a failed publish" {
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=no-advanced-security run scaffold publish "$PROJECT"
   assert_ok
@@ -218,7 +227,7 @@ _project() {
   # failing the command would take those steps away from exactly the accounts
   # that need them.
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=plan-limit run scaffold publish "$PROJECT"
   assert_ok
@@ -228,7 +237,7 @@ _project() {
 
 @test "--no-protect asks nothing about rulesets" {
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=exists run scaffold publish "$PROJECT" --no-protect
   assert_ok
@@ -238,7 +247,7 @@ _project() {
 
 @test "the release app secrets are set only when both are in the environment" {
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=exists run scaffold publish "$PROJECT"
   assert_ok
@@ -256,7 +265,7 @@ _project() {
 
 @test "the release app private key reaches gh on stdin, never on argv" {
   _stub_gh
-  _project
+  _published_project
 
   GH_SCENARIO=exists RELEASE_APP_ID=1 RELEASE_APP_PRIVATE_KEY=k3y-s3cret \
     run scaffold publish "$PROJECT"
@@ -278,4 +287,32 @@ _project() {
       echo "rules are: ${output}"
       false
     }
+}
+
+@test "publish leaves a same-named repository alone when the project does not push to it" {
+  _stub_gh
+  _project
+
+  GH_SCENARIO=exists run scaffold publish "$PROJECT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"has no origin"* ]]
+  [[ "$output" == *"remote add origin https://github.com/acme/demo.git"* ]]
+  run grep -cE 'actions/permissions|rulesets|secret set|-X PATCH' "$GH_LOG"
+  [ "$output" = 0 ]
+
+  git -C "$PROJECT" remote add origin git@github.com:acme/other.git
+  GH_SCENARIO=exists run scaffold publish "$PROJECT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not acme/demo"* ]]
+}
+
+@test "publish stops when GitHub cannot say whether the repository exists" {
+  _stub_gh
+  _project
+
+  GH_SCENARIO=unreachable run scaffold publish "$PROJECT"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not ask GitHub"* ]]
+  run grep -c 'repo create' "$GH_LOG"
+  [ "$output" = 0 ]
 }

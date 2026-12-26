@@ -4,7 +4,8 @@ on:
     branches: [main]
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled run can leave a tag and a Release with no images or assets.
+  cancel-in-progress: false
 permissions: {}
 jobs:
   release:

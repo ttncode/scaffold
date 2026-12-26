@@ -183,8 +183,10 @@ finalize_project() {
   git -C "$project" add -A
 
   # `feat:`: Release Please cuts no release for `chore:`, and install.sh needs
-  # one. Env vars, not `-c user.name=`: exported GIT_* would outrank `-c`.
+  # one. Unsigned: no key exists for the scaffold identity, and a failed commit
+  # here deletes the finished project. Env vars, not `-c user.name=`: exported
+  # GIT_* would outrank `-c`.
   GIT_AUTHOR_NAME="$PROJECT_COMMIT_NAME" GIT_AUTHOR_EMAIL="$PROJECT_COMMIT_EMAIL" \
     GIT_COMMITTER_NAME="$PROJECT_COMMIT_NAME" GIT_COMMITTER_EMAIL="$PROJECT_COMMIT_EMAIL" \
-    git -C "$project" commit --quiet -m "feat: scaffold project"
+    git -C "$project" commit --quiet --no-gpg-sign -m "feat: scaffold project"
 }

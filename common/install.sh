@@ -78,10 +78,15 @@ create_directory() {
 }
 
 # compose.yaml is always overwritten; a kept .env is only checked for a password
-# left at the placeholder.
+# left at the placeholder. Downloaded beside it and moved: a connection lost
+# mid-download must not truncate the file a running stack was started from.
 download_release_assets() {
   echo "downloading compose.yaml..."
-  fetch_release_asset compose.yaml ./compose.yaml || return 1
+  fetch_release_asset compose.yaml ./compose.yaml.download || {
+    rm -f ./compose.yaml.download
+    return 1
+  }
+  mv ./compose.yaml.download ./compose.yaml || return 1
 
   if [[ -f .env ]]; then
     echo "found existing .env, leaving it alone"
@@ -165,6 +170,8 @@ start_stack() {
       return 1
     }
   fi
+  # `up` reuses a cached `latest`, so a re-run would keep the old release.
+  docker compose pull || return 1
   docker compose up --remove-orphans -d || return 1
 }
 

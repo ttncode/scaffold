@@ -252,3 +252,118 @@ EOF
   assert_ok
   cmp -s "${box}/common/mark.png" "${project}/mark.png"
 }
+
+@test "update refuses a manifest entry that would reach a shell" {
+  local box from
+  box="$(_toolbox_with_history)"
+  from="$(git -C "$box" rev-parse HEAD~1)"
+  local project="${WORKDIR}/hostile"
+  _fixture_project "$project" "$from"
+  printf '"x;touch PWNED;#e;#" = "nestjs"\n' >>"${project}/.scaffold.toml"
+  _commit "$project" "a hostile entry"
+
+  run "${box}/scaffold" update "$project"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not a usable entry"* ]]
+  [ ! -e PWNED ]
+}
+
+@test "update from a toolbox with uncommitted edits records a version the next update accepts" {
+  local box from
+  box="$(_toolbox_with_history)"
+  from="$(git -C "$box" rev-parse HEAD~1)"
+  local project="${WORKDIR}/from-dirty"
+  _fixture_project "$project" "$from"
+  printf '\n# work in progress\n' >>"${box}/lib/log.sh"
+
+  "${box}/scaffold" update "$project"
+
+  run yq -p toml -oy -r '.version' "${project}/.scaffold.toml"
+  [ "$output" = "$(git -C "$box" describe --tags --always)" ] || {
+    echo "recorded ${output}"
+    false
+  }
+}
+
+@test "update refuses a toolbox older than the project" {
+  local box newer
+  box="$(_toolbox_with_history)"
+  newer="$(git -C "$box" rev-parse HEAD)"
+  git -C "$box" checkout -q --detach HEAD~1
+  local project="${WORKDIR}/ahead"
+  _fixture_project "$project" "$newer"
+
+  run "${box}/scaffold" update "$project"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"toolbox is behind"* ]]
+}
+
+@test "update carries a CODEOWNERS change onto the rendered owner" {
+  local box from
+  box="$(copy_toolbox)"
+  git -C "$box" init -q -b main
+  _commit "$box" "before"
+  from="$(git -C "$box" rev-parse HEAD)"
+  printf '/docs/ @you\n' >>"${box}/common/CODEOWNERS"
+  _commit "$box" "after"
+
+  local project="${WORKDIR}/owned"
+  _fixture_project "$project" "$from"
+  sed 's|@you\b|@acme|g' "${SCAFFOLD_ROOT}/common/CODEOWNERS" >"${project}/CODEOWNERS"
+  _commit "$project" "the owners it was generated with"
+
+  run "${box}/scaffold" update "$project"
+  assert_ok
+  grep -qx '/docs/ @acme' "${project}/CODEOWNERS"
+}
+
+@test "update carries a shared types change to where a workspace keeps it" {
+  local box from
+  box="$(copy_toolbox)"
+  git -C "$box" init -q -b main
+  _commit "$box" "before"
+  from="$(git -C "$box" rev-parse HEAD)"
+  printf '\n# a later change to the shared types\n' >>"${box}/common/packages-types/mise.toml"
+  _commit "$box" "after"
+
+  local project="${WORKDIR}/workspace"
+  _fixture_project "$project" "$from"
+  mkdir -p "${project}/packages/types"
+  cp "${SCAFFOLD_ROOT}/common/packages-types/mise.toml" "${project}/packages/types/mise.toml"
+  _commit "$project" "the shared types it was generated with"
+
+  run "${box}/scaffold" update "$project"
+  assert_ok
+  grep -q 'a later change to the shared types' "${project}/packages/types/mise.toml"
+}
+
+@test "update names a changed file the project no longer has, instead of dropping it silently" {
+  local box from
+  box="$(_toolbox_with_history)"
+  from="$(git -C "$box" rev-parse HEAD~1)"
+  local project="${WORKDIR}/deleted"
+  _fixture_project "$project" "$from"
+  git -C "$project" rm -q lefthook.yml
+  _commit "$project" "hooks removed"
+
+  run "${box}/scaffold" update "$project"
+  assert_ok
+  [[ "$output" == *"no longer exist"* ]]
+  [[ "$output" == *"lefthook.yml"* ]]
+  [ -z "$(git -C "$project" ls-files --others --exclude-standard -- '*.rej')" ]
+}
+
+@test "update names the toolbox changes it does not carry" {
+  local box from
+  box="$(_toolbox_with_history)"
+  from="$(git -C "$box" rev-parse HEAD~1)"
+  printf '\n# a later tool pin\n' >>"${box}/common/mise.root.toml"
+  _commit "$box" "pins"
+  local project="${WORKDIR}/uncovered"
+  _fixture_project "$project" "$from"
+
+  run "${box}/scaffold" update "$project"
+  assert_ok
+  [[ "$output" == *"does not carry"* ]]
+  [[ "$output" == *"common/mise.root.toml"* ]]
+}

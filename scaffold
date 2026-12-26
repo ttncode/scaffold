@@ -6,6 +6,13 @@
 # Example: scaffold new demo --web nextjs --api nestjs --db postgres
 set -euo pipefail
 
+# Before the libraries: bash 3 stops on their syntax with an error that names
+# nothing useful.
+((BASH_VERSINFO[0] >= 4)) || {
+  printf 'scaffold needs bash 4 or later, and this is %s — on macOS: brew install bash\n' "$BASH_VERSION" >&2
+  exit 1
+}
+
 SCAFFOLD_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export SCAFFOLD_ROOT
 
@@ -379,6 +386,20 @@ print_next_steps() {
   log "  mise run checklist            # what CI will run"
 }
 
+# Before anything is created: a mistyped second adapter would otherwise be
+# found only after the first one's generator had run for minutes.
+assert_adapters_are_usable() {
+  local entry
+
+  for entry in ${NEW_APPS[@]+"${NEW_APPS[@]}"}; do
+    (
+      load_adapter "${entry#*:}"
+      [[ "$ADAPTER_ROLE" == "${entry%%:*}" ]] ||
+        die "adapter ${entry#*:} has role ${ADAPTER_ROLE}, not ${entry%%:*}"
+    ) || exit 1
+  done
+}
+
 cmd_new() {
   (($# > 0)) || die "new requires a project name"
 
@@ -392,6 +413,7 @@ cmd_new() {
 
   confine_mise_to "$target"
   parse_new_flags "$@"
+  assert_adapters_are_usable
   resolve_service_selection
 
   # Arms the cleanup trap right after it creates $target.
@@ -515,6 +537,34 @@ parse_add_flags() {
   [[ -n "$ADD_ADAPTER" ]] || die "--adapter is required"
 }
 
+# Service names the fragments and drivers write, which no app may take.
+RESERVED_SERVICE_KEYS=(database cache migrate)
+
+APP_PATH_RULE="an app directory must be a path inside the project, and its last part must start with a lowercase letter and hold only lowercase letters, digits, '.', '_' and '-'"
+
+# The last part becomes a compose service, an image name and an environment
+# variable, and the whole path is written into sed programs.
+assert_app_path_is_usable() {
+  local -r rel="$1"
+
+  [[ "$rel" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$rel" != /* ]] && [[ "$rel" != *..* ]] &&
+    [[ "$(basename "$rel")" =~ ^[a-z][a-z0-9._-]*$ ]] ||
+    die "${APP_PATH_RULE}: ${rel}"
+}
+
+# merge_compose_fragment would lay the new app over the service of that name.
+assert_service_key_is_free() {
+  local -r project="$1" rel="$2"
+  local key
+  key="$(app_service_key "$rel")"
+
+  case " ${RESERVED_SERVICE_KEYS[*]} " in
+    *" ${key} "*) die "${key} names a service compose.yaml keeps for itself (${RESERVED_SERVICE_KEYS[*]}) — choose another directory name" ;;
+  esac
+  KEY="$key" yq -e '.services | has(strenv(KEY)) | not' "${project}/${COMPOSE_FILE}" >/dev/null 2>&1 ||
+    die "compose.yaml already has a service named ${key} — choose another directory name"
+}
+
 cmd_add() {
   (($# >= 3)) || die "add requires a directory and an adapter: scaffold add <dir> --adapter <adapter>"
 
@@ -522,6 +572,7 @@ cmd_add() {
   shift
   parse_add_flags "$@"
   local -r adapter="$ADD_ADAPTER"
+  assert_app_path_is_usable "$rel"
 
   local project
   project="$(add_project_root)"
@@ -530,6 +581,7 @@ cmd_add() {
 
   local -r dest="${project}/${rel}"
   [[ -e "$dest" ]] && die "path already exists: ${rel}"
+  assert_service_key_is_free "$project" "$rel"
 
   # add_app_service needs the role before apply_adapter loads it.
   load_adapter "$adapter"
@@ -595,8 +647,19 @@ update_source_commit() {
   esac
   git -C "$SCAFFOLD_ROOT" rev-parse --verify --quiet "${from}^{commit}" >/dev/null ||
     die "this toolbox has no commit ${from} — the checkout that generated ${project} is not this one, or its history was rewritten"
+  # `from..HEAD` from a newer commit is a reverse patch that applies cleanly.
+  git -C "$SCAFFOLD_ROOT" merge-base --is-ancestor "$from" HEAD ||
+    die "this toolbox is behind ${from}, the version ${project} already has — pull the toolbox, then run this again"
 
   printf '%s' "$from"
+}
+
+# The patch is `from..HEAD`, so HEAD is what the project now has whatever the
+# toolbox's working tree holds: a `-dirty` here would refuse every later update.
+update_target_version() {
+  local version
+  version="$(scaffold_version)"
+  printf '%s' "${version%-dirty}"
 }
 
 # Recorded even when hunks were rejected: re-running from the old version would
@@ -604,7 +667,7 @@ update_source_commit() {
 record_update_version() {
   local -r project="$1"
 
-  sed -i.bak "s|^version = .*|version = \"$(scaffold_version)\"|" \
+  sed -i.bak "s|^version = .*|version = \"$(update_target_version)\"|" \
     "${project}/${SCAFFOLD_MANIFEST}"
   rm -f "${project}/${SCAFFOLD_MANIFEST}.bak"
 }
@@ -649,6 +712,7 @@ cmd_update() {
   local project from patch
   project="$(resolve_project "$UPDATE_REL" update)"
   from="$(update_source_commit "$project")"
+  assert_manifest_is_safe "$project"
   SCAFFOLD_UPDATE_FROM="$from"
 
   patch="$(mktemp)"
@@ -656,7 +720,7 @@ cmd_update() {
 
   if [[ ! -s "$patch" ]]; then
     rm -f "$patch"
-    log "already up to date with $(scaffold_version)"
+    log "already up to date with $(update_target_version)"
     return 0
   fi
 
@@ -679,15 +743,22 @@ apply_update_patch() {
       die "${project} has uncommitted changes — commit or stash them first, so 'git diff' afterwards shows only what this brought in"
     }
 
+  local -a missing=()
+  mapfile -t missing < <(patch_paths_missing_from "$project" "$patch")
+
   local status=0
-  git -C "$project" apply --reject --whitespace=nowarn "$patch" || status=$?
+  git -C "$project" apply --reject --whitespace=nowarn \
+    ${missing[@]+"${missing[@]/#/--exclude=}"} "$patch" || status=$?
   rm -f "$patch"
 
   resync_derived_files "$project"
   record_update_version "$project"
 
-  log "updated ${project} from ${from} to $(scaffold_version)"
+  log "updated ${project} from ${from} to $(update_target_version)"
   report_rejected_hunks "$project"
+  ((${#missing[@]} == 0)) ||
+    warn "$(printf '%s\n' "${#missing[@]} changed file(s) no longer exist in this project, so their changes were skipped:" "${missing[@]/#/  }")"
+  report_uncovered_changes "$project"
   log "review with 'git -C ${project} diff' before committing"
   return "$status"
 }
@@ -792,7 +863,11 @@ cmd_publish() {
   slug="$(repo_slug "$project")"
   gh_repo_exists "$slug" && exists=1
 
-  ((exists == 1)) || assert_repo_creatable "$project" "$slug"
+  if ((exists == 1)); then
+    assert_repo_is_this_project "$project" "$slug"
+  else
+    assert_repo_creatable "$project" "$slug"
+  fi
 
   if ((PUBLISH_DRY_RUN == 1)); then
     print_publish_plan "$slug" "$PUBLISH_VISIBILITY" "$exists" "$PUBLISH_PROTECT"
@@ -998,6 +1073,12 @@ main() {
       return
       ;;
   esac
+  case " $* " in
+    *" -h "* | *" --help "* | " help "*)
+      usage
+      return
+      ;;
+  esac
 
   load_toolchain_env
   require_tools
@@ -1021,7 +1102,6 @@ main() {
     publish) cmd_publish "$@" ;;
     list) cmd_list "$@" ;;
     lint) cmd_lint "$@" ;;
-    -h | --help) usage ;;
     *) die "unknown command: ${command} (run: scaffold --help)" ;;
   esac
 }

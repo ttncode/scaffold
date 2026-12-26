@@ -228,6 +228,33 @@ teardown() {
   [[ "$output" != *"unbound variable"* ]]
 }
 
+@test "a pull request runs tier b when its smoke suite or its family's driver changed" {
+  local toolbox base path
+  toolbox="$(copy_toolbox)"
+  git -C "$toolbox" init -q -b main
+  git -C "$toolbox" add -A
+  git -C "$toolbox" commit -q -m before
+  base="$(git -C "$toolbox" rev-parse HEAD)"
+
+  run "${toolbox}/scripts/adapter-matrix.sh" pull_request "" "$base" "$base"
+  assert_ok
+  [[ "$output" == *"tier-b=[]"* ]]
+
+  for path in tests/new-laravel-inertia.bats services/mysql/drivers/laravel.sh services/shared/laravel.sh; do
+    mkdir -p "${toolbox}/$(dirname "$path")"
+    printf '# changed\n' >>"${toolbox}/${path}"
+    git -C "$toolbox" add -A
+    git -C "$toolbox" commit -q -m "$path"
+
+    run "${toolbox}/scripts/adapter-matrix.sh" pull_request "" "HEAD~1" "HEAD"
+    assert_ok
+    [[ "$output" == *'tier-b=["laravel-inertia"]'* ]] || {
+      echo "${path}: ${output}"
+      false
+    }
+  done
+}
+
 @test "exactly one of adapters.yml's schedule crons runs tier b" {
   # reads the crons out of the workflow itself rather than hand-typing them
   # here: adapters.yml and adapter-matrix.sh's WEEKLY_CRON could otherwise
