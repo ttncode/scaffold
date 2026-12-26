@@ -17,7 +17,7 @@ A step that does something other than its **Expect** is a finding, even when it 
    export PATH="$PWD:$PATH"
    ```
 
-   Expect: mise installs `bats`, `shellcheck`, `shfmt`, `yq`, `jq`, `zizmor`, `rush`, `lefthook` and `gitleaks` without a prompt. Put the clone on `PATH`; a symlink to `scaffold` does not work.
+   Expect: mise installs `bats`, `shellcheck`, `shfmt`, `yq`, `jq`, `zizmor`, `rush`, `node`, `pnpm`, `lefthook` and `gitleaks` without a prompt. Put the clone on `PATH`; a symlink to `scaffold` does not work.
 
 3. **Prove the toolbox runs.**
 
@@ -27,7 +27,7 @@ A step that does something other than its **Expect** is a finding, even when it 
    printf '' | scaffold; echo "exit $?"
    ```
 
-   Expect: `list` prints one row per adapter and service: name, role or kind, tier (`-` for a service). `lint` prints nothing. With no terminal, `scaffold` prints usage and exits 1.
+   Expect: `list` draws two boxed tables: adapters with name, role and tier, then services with name and kind. Piped, it prints tab-separated rows instead, with `-` as a service's tier. `lint` prints nothing. With no terminal, `scaffold` prints usage and exits 1.
 
 4. **Try the wizard.** In a real terminal:
 

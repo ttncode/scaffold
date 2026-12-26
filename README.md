@@ -33,8 +33,8 @@ defaults are in [Commands](docs/README.md#commands).
 
 ## Quick start
 
-You need `git` and [`mise`](https://mise.jdx.dev/getting-started.html). `mise install`
-supplies the rest.
+You need Linux or WSL (bash 4 or later, GNU `sed`), `git` and
+[`mise`](https://mise.jdx.dev/getting-started.html). `mise install` supplies the rest.
 
 ```sh
 git clone https://github.com/ttncode/scaffold.git

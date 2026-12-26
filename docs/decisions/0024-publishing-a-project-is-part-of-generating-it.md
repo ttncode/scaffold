@@ -92,9 +92,11 @@ deploy job is added there, this decision needs revisiting.
   `deletion`, `non_fast_forward` and `pull_request`.
 - `gh repo create` does three things in one call — create, add the remote,
   push — and a failure in the second or third leaves the first behind.
-  Observed while verifying the above. Every step here is idempotent, so a
-  second run finishes the job; the failure message says the repository may
-  already exist rather than implying nothing happened.
+  Observed while verifying the above. A second run does not push for the
+  caller: an existing repository only receives settings when the project's
+  `origin` already points at it, so a repository that merely shares the name
+  is never reconfigured. Without an `origin` it stops and prints the two git
+  commands that connect and push.
 - Creating a repository while `origin` already points elsewhere is refused.
   `gh` fails on it regardless, with "Unable to add remote", which says nothing
   about the project naming one repository and pushing to another.
