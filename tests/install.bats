@@ -135,7 +135,8 @@ INNER_EOF
       false
     }
   run cat d1.log
-  [[ "$output" == *"compose up"* ]]
+  # pulled first: `up` alone keeps running a cached `latest` after a release
+  [[ "$output" == *"compose pull"*"compose up"* ]]
   [[ "$output" != *"login"* ]]
 
   DOCKER_LOG="${PWD}/d2.log" GITHUB_TOKEN=t0ken PATH="${PWD}/stub3:${PATH}" run start_stack
@@ -231,4 +232,18 @@ INNER_EOF
       false
     }
   done <.env
+}
+
+@test "a failed download leaves the running stack's compose.yaml as it was" {
+  printf 'services: {}\n' >compose.yaml
+  printf 'DB_PASSWORD=real\n' >.env
+  fetch_release_asset() {
+    printf 'half a fi' >"$2"
+    return 1
+  }
+
+  run download_release_assets
+  [ "$status" -ne 0 ]
+  [ "$(cat compose.yaml)" = 'services: {}' ]
+  [ ! -e compose.yaml.download ]
 }

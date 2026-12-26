@@ -909,6 +909,23 @@ _password_literal_report() {
   done
 }
 
+@test "the laravel redis driver selects redis in the container, not only in .env.example" {
+  # .env.example reaches no deployed stack, and laravel's own defaults are the
+  # database stores and the phpredis extension the image does not carry.
+  block="$(
+    . "${SCAFFOLD_ROOT}/lib/service.sh"
+    . "${SCAFFOLD_ROOT}/services/redis/drivers/laravel.sh"
+    service_driver_compose_env
+  )"
+  local line
+  for line in 'REDIS_CLIENT: predis' 'CACHE_STORE: redis' 'SESSION_DRIVER: redis' 'QUEUE_CONNECTION: redis'; do
+    grep -qxF "$line" <<<"$block" || {
+      echo "missing ${line}"
+      false
+    }
+  done
+}
+
 @test "the nest drivers name DATABASE_URL and let an operator override it" {
   # shellcheck disable=SC2167 # service is local to lib/service.sh's own loop; unrelated to this one
   for service in mysql postgres mongodb; do

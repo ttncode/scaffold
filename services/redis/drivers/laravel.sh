@@ -21,10 +21,17 @@ service_driver_dockerfile() {
   :
 }
 
-# REDIS_PASSWORD already reaches the container through compose.yaml's env_file,
-# so only the host needs adding here.
+# REDIS_PASSWORD already reaches the container through compose.yaml's env_file.
+# The rest must be set here: .env.example reaches no deployed stack, and
+# Laravel's own defaults are the database stores and the phpredis extension
+# the image does not have.
 service_driver_compose_env() {
-  printf 'REDIS_HOST: cache\n'
+  printf '%s\n' \
+    'REDIS_HOST: cache' \
+    'REDIS_CLIENT: predis' \
+    'CACHE_STORE: redis' \
+    'SESSION_DRIVER: redis' \
+    'QUEUE_CONNECTION: redis'
 }
 
 # a cache has no schema to migrate — printing nothing keeps the migrate
